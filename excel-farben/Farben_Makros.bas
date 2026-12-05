@@ -33,7 +33,7 @@ Private Const HILFE_SPALTEN As Long = 2
 Private Const MAX_LAEUFE As Long = 30
 ' ---- Summenbereich in "Personal-Ressourcenplanung"
 Private Const SUMMEN_TITEL As String = "Summenbereich"
-Private Const SUMMEN_PUFFER As Long = 100   ' so viele Zeilen Reserve unter der letzten Zeile
+Private Const SUMMEN_ENDE As Long = 400     ' letzte Zeile des Summenbereichs in den neuen Formeln
 
 Private mLaeufe As Collection        ' Stapel: je Lauf Array(Name, Zeit, Collection der Datensaetze)
 Private mAktuell As Collection       ' Datensaetze des laufenden Makros
@@ -1185,7 +1185,8 @@ Sub PRP_Formeln_Umstellen()
                "Bitte zuerst Summenbereich_Einfuegen ausfuehren.", vbExclamation, "Formeln umstellen"
         Exit Sub
     End If
-    ende = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row + SUMMEN_PUFFER
+    ende = SummenEnde(prp)
+    If ende = 0 Then Exit Sub
 
     Set re = SummeMuster(prp)
 
@@ -1320,7 +1321,8 @@ Sub PRP_Formeln_Umstellen_Auswahl()
                "Bitte zuerst Summenbereich_Einfuegen ausfuehren.", vbExclamation
         Exit Sub
     End If
-    ende = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row + SUMMEN_PUFFER
+    ende = SummenEnde(prp)
+    If ende = 0 Then Exit Sub
     Set re = SummeMuster(prp)
 
     LaufBeginnen "Formeln umstellen (Auswahl) in " & ws.Name
@@ -1443,4 +1445,21 @@ Private Function WertText(ByVal v As Variant) As String
     Else
         WertText = CStr(v)
     End If
+End Function
+
+Private Function SummenEnde(ByVal prp As Worksheet) As Long
+    ' Feste Endzeile (SUMMEN_ENDE). 0 = Summenbereich ist schon laenger -> abbrechen.
+    Dim letzte As Long
+    letzte = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row
+    If letzte >= SUMMEN_ENDE Then
+        MsgBox "Der Summenbereich in '" & prp.Name & "' reicht bis Zeile " & letzte & "," & vbCrLf & _
+               "die Formeln wuerden aber nur bis Zeile " & SUMMEN_ENDE & " reichen." & vbCrLf & vbCrLf & _
+               "Bitte SUMMEN_ENDE oben im Code erhoehen. Es wurde nichts geaendert.", vbExclamation, "Summenbereich"
+        Exit Function
+    End If
+    If letzte > SUMMEN_ENDE - 30 Then
+        MsgBox "Hinweis: Der Summenbereich reicht schon bis Zeile " & letzte & _
+               " (Grenze " & SUMMEN_ENDE & "). Bald SUMMEN_ENDE erhoehen.", vbInformation, "Summenbereich"
+    End If
+    SummenEnde = SUMMEN_ENDE
 End Function
