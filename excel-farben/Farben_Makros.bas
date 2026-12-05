@@ -1201,7 +1201,7 @@ Sub PRP_Formeln_Umstellen()
                     Select Case UmstellPruefung(z, prp, titel, ende, re, neu, grund)
                         Case 1
                             kand.Add Array(ws.Name, z.Address(False, False), z.Formula, neu)
-                        Case 2
+                        Case 2, 3
                             uebersprungen = uebersprungen & ws.Name & "!" & z.Address(False, False) & ": " & _
                                             z.Formula & "  -> " & grund & vbCrLf
                             nUeber = nUeber + 1
@@ -1345,6 +1345,27 @@ Sub PRP_Formeln_Umstellen_Auswahl()
                     End If
                 Case 2
                     t = t & z.Address(False, False) & ": uebersprungen - " & grund & vbCrLf
+                Case 3
+                    altFormel = z.Formula
+                    alt = z.Value
+                    Merken z, True
+                    z.Formula = neu
+                    z.Calculate
+                    nachher = z.Value
+                    z.Select
+                    If MsgBox(z.Address(False, False) & ": " & grund & vbCrLf & vbCrLf & _
+                              "Alte Formel:  " & altFormel & vbCrLf & _
+                              "Alter Wert:   " & WertText(alt) & vbCrLf & _
+                              "Neuer Wert (PSP aus C4):   " & WertText(nachher) & vbCrLf & vbCrLf & _
+                              "Trotzdem auf C4 umstellen?", vbYesNo + vbQuestion + vbDefaultButton2, _
+                              "PSP passt nicht") = vbYes Then
+                        nOk = nOk + 1
+                        t = t & z.Address(False, False) & ": OK (auf C4 umgestellt, " & WertText(alt) & " -> " & _
+                            WertText(nachher) & ")" & vbCrLf
+                    Else
+                        z.Formula = altFormel
+                        t = t & z.Address(False, False) & ": nicht geaendert (" & grund & ")" & vbCrLf
+                    End If
             End Select
         End If
     Next z
@@ -1373,6 +1394,7 @@ Private Function UmstellPruefung(ByVal z As Range, ByVal prp As Worksheet, ByVal
                                  ByVal ende As Long, ByVal re As Object, _
                                  ByRef neu As String, ByRef grund As String) As Long
     ' 0 = keine passende SUMME-Formel, 1 = umstellbar (neu gesetzt), 2 = passt, aber uebersprungen (grund gesetzt)
+    ' 3 = PSP der Zeile <> C4: neu UND grund gesetzt (nur nach Rueckfrage umstellen)
     Dim f As String, m As Object, sp1 As String, sp2 As String, r1 As Long, r2 As Long
     Dim psp As String, zpsp As String
     neu = "": grund = ""
@@ -1392,12 +1414,15 @@ Private Function UmstellPruefung(ByVal z As Range, ByVal prp As Worksheet, ByVal
         grund = "Zeile " & r1 & " liegt nicht im Summenbereich (" & zpsp & ")"
     ElseIf Len(psp) = 0 Then
         grund = "C4 ist leer"
-    ElseIf LCase$(zpsp) <> LCase$(psp) Then
-        grund = "Zeile " & r1 & " ist " & zpsp & ", aber C4 = " & psp
     Else
         neu = "=SUMPRODUCT(('" & prp.Name & "'!$A$" & titel & ":$A$" & ende & "=$C$4)*'" & _
               prp.Name & "'!$" & sp1 & "$" & titel & ":$" & sp2 & "$" & ende & ")"
-        UmstellPruefung = 1
+        If LCase$(zpsp) <> LCase$(psp) Then
+            grund = "Zeile " & r1 & " ist " & zpsp & ", aber C4 = " & psp
+            UmstellPruefung = 3
+        Else
+            UmstellPruefung = 1
+        End If
     End If
 End Function
 
@@ -1405,4 +1430,14 @@ Private Function WertGeaendert(ByVal alt As Variant, ByVal nachher As Variant) A
     If IsError(alt) Or IsError(nachher) Then Exit Function
     If Not (IsNumeric(alt) And IsNumeric(nachher)) Then Exit Function
     WertGeaendert = (Abs(CDbl(nachher) - CDbl(alt)) > 0.005)
+End Function
+
+Private Function WertText(ByVal v As Variant) As String
+    If IsError(v) Then
+        WertText = "(Fehler)"
+    ElseIf IsNumeric(v) And Not IsEmpty(v) Then
+        WertText = Format(v, "#,##0.00")
+    Else
+        WertText = CStr(v)
+    End If
 End Function
