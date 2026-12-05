@@ -87,6 +87,7 @@
    `=SUMMENPRODUKT(('Personal-Ressourcenplanung'!$A$<标题行>:$A$<末行>=$C$4)*'Personal-Ressourcenplanung'!$AW$<标题行>:$BA$<末行>)`，
    列范围沿用原公式。只在以下条件都满足时改写：引用的是汇总区里的行、该行 PSP = 本页 C4、改写后结果不变（否则自动改回）。
    其余情况列在报告里。运行前自动备份；改写可用 `Rueckgaengig_LetzterLauf` 撤销。
+3. `PRP_Formeln_Umstellen_Auswahl`：只处理**选中的格子**（按住 Strg 可多选），检查规则同上；不做备份，结果在弹窗中逐格显示，可用 `Rueckgaengig_LetzterLauf` 撤销。
 
 ## 首次使用前检查字体名
 

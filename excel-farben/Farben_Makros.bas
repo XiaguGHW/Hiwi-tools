@@ -1170,7 +1170,7 @@ Sub PRP_Formeln_Umstellen()
     Dim sp1 As String, sp2 As String, r1 As Long, r2 As Long, psp As String, zpsp As String
     Dim neu As String, kand As Collection, eintrag As Variant, uebersprungen As String
     Dim nUeber As Long, sicherung As String, bericht As String, alt As Variant, nachher As Variant
-    Dim nOk As Long, nZurueck As Long, i As Long
+    Dim nOk As Long, nZurueck As Long, i As Long, grund As String
 
     Set wb = ZielMappe()
     If wb Is Nothing Then Exit Sub
@@ -1187,9 +1187,7 @@ Sub PRP_Formeln_Umstellen()
     End If
     ende = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row + SUMMEN_PUFFER
 
-    Set re = CreateObject("VBScript.RegExp")
-    re.IgnoreCase = True
-    re.Pattern = "^=SUM\('?" & RegexText(Replace(prp.Name, " ", "")) & "'?!\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$"
+    Set re = SummeMuster(prp)
 
     Set kand = New Collection
     For Each ws In wb.Worksheets
@@ -1200,37 +1198,14 @@ Sub PRP_Formeln_Umstellen()
             On Error GoTo 0
             If Not zellen Is Nothing Then
                 For Each z In zellen.Cells
-                    f = Replace(z.Formula, " ", "")
-                    If re.Test(f) Then
-                        Set m = re.Execute(f)(0)
-                        sp1 = UCase$(m.SubMatches(0)): r1 = CLng(m.SubMatches(1))
-                        sp2 = UCase$(m.SubMatches(2)): r2 = CLng(m.SubMatches(3))
-                        psp = TextVon(ws.Range("C4"))
-                        zpsp = TextVon(prp.Cells(r1, 1))
-                        If ws.ProtectContents Then
-                            uebersprungen = uebersprungen & ws.Name & "!" & z.Address(False, False) & ": Blatt geschuetzt" & vbCrLf
-                            nUeber = nUeber + 1
-                        ElseIf r1 <> r2 Then
-                            uebersprungen = uebersprungen & ws.Name & "!" & z.Address(False, False) & ": " & z.Formula & _
-                                            "  -> mehrere Zeilen, nicht umgestellt" & vbCrLf
-                            nUeber = nUeber + 1
-                        ElseIf r1 <= titel Then
-                            uebersprungen = uebersprungen & ws.Name & "!" & z.Address(False, False) & ": " & z.Formula & _
-                                            "  -> Zeile " & r1 & " liegt nicht im Summenbereich (" & zpsp & ")" & vbCrLf
-                            nUeber = nUeber + 1
-                        ElseIf Len(psp) = 0 Then
-                            uebersprungen = uebersprungen & ws.Name & "!" & z.Address(False, False) & ": C4 ist leer" & vbCrLf
-                            nUeber = nUeber + 1
-                        ElseIf LCase$(zpsp) <> LCase$(psp) Then
-                            uebersprungen = uebersprungen & ws.Name & "!" & z.Address(False, False) & ": " & z.Formula & _
-                                            "  -> Zeile " & r1 & " ist " & zpsp & ", aber C4 = " & psp & vbCrLf
-                            nUeber = nUeber + 1
-                        Else
-                            neu = "=SUMPRODUCT(('" & prp.Name & "'!$A$" & titel & ":$A$" & ende & "=$C$4)*'" & _
-                                  prp.Name & "'!$" & sp1 & "$" & titel & ":$" & sp2 & "$" & ende & ")"
+                    Select Case UmstellPruefung(z, prp, titel, ende, re, neu, grund)
+                        Case 1
                             kand.Add Array(ws.Name, z.Address(False, False), z.Formula, neu)
-                        End If
-                    End If
+                        Case 2
+                            uebersprungen = uebersprungen & ws.Name & "!" & z.Address(False, False) & ": " & _
+                                            z.Formula & "  -> " & grund & vbCrLf
+                            nUeber = nUeber + 1
+                    End Select
                 Next z
             End If
         End If
@@ -1317,4 +1292,117 @@ Private Function RegexText(ByVal t As String) As String
         t = Replace(t, zeichen(i), "\" & zeichen(i))
     Next i
     RegexText = t
+End Function
+
+Sub PRP_Formeln_Umstellen_Auswahl()
+    ' Wie PRP_Formeln_Umstellen, aber nur fuer die markierten Zellen (mehrere Bereiche mit Strg).
+    ' Keine Sicherungskopie; rueckgaengig mit Rueckgaengig_LetzterLauf.
+    Dim wb As Workbook, prp As Worksheet, ws As Worksheet, titel As Long, ende As Long
+    Dim re As Object, z As Range, neu As String, grund As String, alt As Variant, nachher As Variant
+    Dim altFormel As String, t As String, nOk As Long, nAnders As Long, nGeprueft As Long
+    If Not AuswahlOK Then Exit Sub
+    Set wb = ZielMappe()
+    If wb Is Nothing Then Exit Sub
+    Set ws = ActiveSheet
+    Set prp = PRPBlatt(wb)
+    If prp Is Nothing Then
+        MsgBox "Blatt '" & PRP_NAME & "' nicht gefunden.", vbExclamation
+        Exit Sub
+    End If
+    If ws.Name = prp.Name Then
+        MsgBox "Bitte die Zellen auf einer Projektseite markieren, nicht in '" & prp.Name & "'.", vbExclamation
+        Exit Sub
+    End If
+    titel = SummenTitelZeile(prp)
+    If titel = 0 Then
+        MsgBox "In '" & prp.Name & "' gibt es noch keine Zeile '" & SUMMEN_TITEL & "'." & vbCrLf & _
+               "Bitte zuerst Summenbereich_Einfuegen ausfuehren.", vbExclamation
+        Exit Sub
+    End If
+    ende = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row + SUMMEN_PUFFER
+    Set re = SummeMuster(prp)
+
+    LaufBeginnen "Formeln umstellen (Auswahl) in " & ws.Name
+    For Each z In Selection.Cells
+        If z.HasFormula Then
+            nGeprueft = nGeprueft + 1
+            Select Case UmstellPruefung(z, prp, titel, ende, re, neu, grund)
+                Case 1
+                    altFormel = z.Formula
+                    alt = z.Value
+                    Merken z, True
+                    z.Formula = neu
+                    z.Calculate
+                    nachher = z.Value
+                    If WertGeaendert(alt, nachher) Then
+                        z.Formula = altFormel
+                        nAnders = nAnders + 1
+                        t = t & z.Address(False, False) & ": NICHT geaendert, Ergebnis waere anders (" & _
+                            Format(alt, "#,##0.00") & " -> " & Format(nachher, "#,##0.00") & ")" & vbCrLf
+                    Else
+                        nOk = nOk + 1
+                        t = t & z.Address(False, False) & ": OK" & vbCrLf
+                    End If
+                Case 2
+                    t = t & z.Address(False, False) & ": uebersprungen - " & grund & vbCrLf
+            End Select
+        End If
+    Next z
+
+    If nGeprueft = 0 Then
+        MsgBox "In der Markierung ist keine Formel.", vbInformation, "Formeln umstellen"
+    ElseIf Len(t) = 0 Then
+        MsgBox "Keine passende Formel =SUMME('" & prp.Name & "'!...) in der Markierung.", vbInformation, "Formeln umstellen"
+    Else
+        MsgBox "Umgestellt: " & nOk & IIf(nAnders > 0, ", nicht geaendert (Ergebnis anders): " & nAnders, "") & _
+               vbCrLf & vbCrLf & Left$(t, 850) & IIf(Len(t) > 850, "..." & vbCrLf, "") & vbCrLf & _
+               "Rueckgaengig: Rueckgaengig_LetzterLauf", vbInformation, "Formeln umstellen"
+    End If
+End Sub
+
+Private Function SummeMuster(ByVal prp As Worksheet) As Object
+    Dim re As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.IgnoreCase = True
+    re.Pattern = "^=SUM\('?" & RegexText(Replace(prp.Name, " ", "")) & _
+                 "'?!\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$"
+    Set SummeMuster = re
+End Function
+
+Private Function UmstellPruefung(ByVal z As Range, ByVal prp As Worksheet, ByVal titel As Long, _
+                                 ByVal ende As Long, ByVal re As Object, _
+                                 ByRef neu As String, ByRef grund As String) As Long
+    ' 0 = keine passende SUMME-Formel, 1 = umstellbar (neu gesetzt), 2 = passt, aber uebersprungen (grund gesetzt)
+    Dim f As String, m As Object, sp1 As String, sp2 As String, r1 As Long, r2 As Long
+    Dim psp As String, zpsp As String
+    neu = "": grund = ""
+    f = Replace(z.Formula, " ", "")
+    If Not re.Test(f) Then Exit Function
+    Set m = re.Execute(f)(0)
+    sp1 = UCase$(m.SubMatches(0)): r1 = CLng(m.SubMatches(1))
+    sp2 = UCase$(m.SubMatches(2)): r2 = CLng(m.SubMatches(3))
+    psp = TextVon(z.Worksheet.Range("C4"))
+    zpsp = TextVon(prp.Cells(r1, 1))
+    UmstellPruefung = 2
+    If z.Worksheet.ProtectContents Then
+        grund = "Blatt geschuetzt"
+    ElseIf r1 <> r2 Then
+        grund = "mehrere Zeilen"
+    ElseIf r1 <= titel Then
+        grund = "Zeile " & r1 & " liegt nicht im Summenbereich (" & zpsp & ")"
+    ElseIf Len(psp) = 0 Then
+        grund = "C4 ist leer"
+    ElseIf LCase$(zpsp) <> LCase$(psp) Then
+        grund = "Zeile " & r1 & " ist " & zpsp & ", aber C4 = " & psp
+    Else
+        neu = "=SUMPRODUCT(('" & prp.Name & "'!$A$" & titel & ":$A$" & ende & "=$C$4)*'" & _
+              prp.Name & "'!$" & sp1 & "$" & titel & ":$" & sp2 & "$" & ende & ")"
+        UmstellPruefung = 1
+    End If
+End Function
+
+Private Function WertGeaendert(ByVal alt As Variant, ByVal nachher As Variant) As Boolean
+    If IsError(alt) Or IsError(nachher) Then Exit Function
+    If Not (IsNumeric(alt) And IsNumeric(nachher)) Then Exit Function
+    WertGeaendert = (Abs(CDbl(nachher) - CDbl(alt)) > 0.005)
 End Function
