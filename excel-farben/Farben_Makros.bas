@@ -1300,6 +1300,7 @@ Sub PRP_Formeln_Umstellen_Auswahl()
     Dim wb As Workbook, prp As Worksheet, ws As Worksheet, titel As Long, ende As Long
     Dim re As Object, z As Range, neu As String, grund As String, alt As Variant, nachher As Variant
     Dim altFormel As String, t As String, nOk As Long, nAnders As Long, nGeprueft As Long
+    Dim auswahl As Range
     If Not AuswahlOK Then Exit Sub
     Set wb = ZielMappe()
     If wb Is Nothing Then Exit Sub
@@ -1323,7 +1324,8 @@ Sub PRP_Formeln_Umstellen_Auswahl()
     Set re = SummeMuster(prp)
 
     LaufBeginnen "Formeln umstellen (Auswahl) in " & ws.Name
-    For Each z In Selection.Cells
+    Set auswahl = Selection
+    For Each z In auswahl.Cells
         If z.HasFormula Then
             nGeprueft = nGeprueft + 1
             Select Case UmstellPruefung(z, prp, titel, ende, re, neu, grund)
@@ -1370,6 +1372,7 @@ Sub PRP_Formeln_Umstellen_Auswahl()
         End If
     Next z
 
+    auswahl.Select
     If nGeprueft = 0 Then
         MsgBox "In der Markierung ist keine Formel.", vbInformation, "Formeln umstellen"
     ElseIf Len(t) = 0 Then
