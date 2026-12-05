@@ -1423,7 +1423,8 @@ Private Function UmstellPruefung(ByVal z As Range, ByVal prp As Worksheet, ByVal
         neu = "=SUMPRODUCT(('" & prp.Name & "'!$A$" & titel & ":$A$" & ende & "=$C$4)*'" & _
               prp.Name & "'!$" & sp1 & "$" & titel & ":$" & sp2 & "$" & ende & ")"
         If LCase$(zpsp) <> LCase$(psp) Then
-            grund = "Zeile " & r1 & " ist " & zpsp & ", aber C4 = " & psp
+            grund = "Zeile " & r1 & " ist " & zpsp & ", aber C4 = " & psp & vbCrLf & "      -> " & _
+                    PSPZeileText(prp, psp, titel, ende)
             UmstellPruefung = 3
         Else
             UmstellPruefung = 1
@@ -1462,4 +1463,25 @@ Private Function SummenEnde(ByVal prp As Worksheet) As Long
                " (Grenze " & SUMMEN_ENDE & "). Bald SUMMEN_ENDE erhoehen.", vbInformation, "Summenbereich"
     End If
     SummenEnde = SUMMEN_ENDE
+End Function
+
+Private Function PSPZeileText(ByVal prp As Worksheet, ByVal psp As String, ByVal titel As Long, _
+                              ByVal ende As Long) As String
+    ' In welcher Zeile des Summenbereichs steht das PSP-Element aus C4?
+    Dim r As Long, gefunden As String, n As Long
+    For r = titel + 1 To ende
+        If LCase$(TextVon(prp.Cells(r, 1))) = LCase$(psp) Then
+            gefunden = gefunden & IIf(n > 0, ", ", "") & r
+            n = n + 1
+        End If
+    Next r
+    If n = 0 Then
+        PSPZeileText = "C4 (" & psp & ") steht NICHT im Summenbereich von '" & prp.Name & _
+                       "' (neuer Wert waere 0)"
+    ElseIf n = 1 Then
+        PSPZeileText = "C4 (" & psp & ") steht in '" & prp.Name & "' in Zeile " & gefunden
+    Else
+        PSPZeileText = "C4 (" & psp & ") steht in '" & prp.Name & "' MEHRFACH: Zeilen " & gefunden & _
+                       " (werden addiert)"
+    End If
 End Function
