@@ -89,6 +89,7 @@
    其余情况列在报告里。运行前自动备份；改写可用 `Rueckgaengig_LetzterLauf` 撤销。
 3. `PRP_Formeln_Umstellen_Auswahl`：只处理**选中的格子**（按住 Strg 可多选），检查规则同上；不做备份，结果在弹窗中逐格显示，可用 `Rueckgaengig_LetzterLauf` 撤销。
    如果原公式引用行的 PSP 和 C4 不一致，会逐格弹窗显示旧值和新值（按 C4 查找），由你决定是否改写（默认“Nein”）。
+4. `PRP_Zeile_Korrigieren_Auswahl`：先只**改正行号**——选中的 `=SUMME('Personal-Ressourcenplanung'!AW179:BA179)` 如果第 179 行不是本页 C4 的 PSP，就把行号改成汇总区里 C4 那一行（列和 SUMME 不变），逐格显示旧值/新值并确认。之后再运行 `PRP_Formeln_Umstellen_Auswahl`。
 
 ## 首次使用前检查字体名
 

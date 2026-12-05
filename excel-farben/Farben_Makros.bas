@@ -1485,3 +1485,123 @@ Private Function PSPZeileText(ByVal prp As Worksheet, ByVal psp As String, ByVal
                        " (werden addiert)"
     End If
 End Function
+
+' =====================================================================
+'  PRP_Zeile_Korrigieren_Auswahl
+'    Nur fuer markierte Zellen mit =SUMME('Personal-Ressourcenplanung'!AW179:BA179):
+'    Wenn die Zeile 179 NICHT das PSP-Element aus C4 ist, wird nur die Zeilennummer
+'    auf die Summenzeile des PSP aus C4 geaendert (Spalten bleiben, Formel bleibt SUMME).
+'    Vor jeder Aenderung Rueckfrage mit altem und neuem Wert. Rueckgaengig moeglich.
+' =====================================================================
+Sub PRP_Zeile_Korrigieren_Auswahl()
+    Dim wb As Workbook, prp As Worksheet, ws As Worksheet, re As Object, m As Object
+    Dim start As Long, ende As Long, auswahl As Range, z As Range, f As String
+    Dim sp1 As String, sp2 As String, r1 As Long, r2 As Long, psp As String, zpsp As String
+    Dim zielZeile As Long, anzahl As Long, altFormel As String, neuFormel As String
+    Dim alt As Variant, nachher As Variant, hinweis As String, t As String, nGeaendert As Long
+
+    If Not AuswahlOK Then Exit Sub
+    Set wb = ZielMappe()
+    If wb Is Nothing Then Exit Sub
+    Set ws = ActiveSheet
+    Set prp = PRPBlatt(wb)
+    If prp Is Nothing Then
+        MsgBox "Blatt '" & PRP_NAME & "' nicht gefunden.", vbExclamation
+        Exit Sub
+    End If
+    If ws.Name = prp.Name Then
+        MsgBox "Bitte die Zellen auf einer Projektseite markieren.", vbExclamation
+        Exit Sub
+    End If
+    start = SummenTitelZeile(prp)
+    If start = 0 Then start = ErsteSummenZeile(prp) - 1
+    If start < 1 Then
+        MsgBox "Summenbereich in '" & prp.Name & "' nicht gefunden.", vbExclamation
+        Exit Sub
+    End If
+    ende = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row
+    psp = TextVon(ws.Range("C4"))
+    If Len(psp) = 0 Then
+        MsgBox "C4 ist leer - kein PSP-Element auf dieser Seite.", vbExclamation
+        Exit Sub
+    End If
+    zielZeile = PSPZeile(prp, psp, start, ende, anzahl)
+    If anzahl = 0 Then
+        MsgBox "C4 (" & psp & ") steht nicht im Summenbereich von '" & prp.Name & "'." & vbCrLf & _
+               "Nichts geaendert.", vbExclamation
+        Exit Sub
+    End If
+    If anzahl > 1 Then
+        MsgBox "C4 (" & psp & ") steht mehrfach im Summenbereich von '" & prp.Name & "'." & vbCrLf & _
+               "Bitte zuerst den Summenbereich pruefen. Nichts geaendert.", vbExclamation
+        Exit Sub
+    End If
+
+    Set re = SummeMuster(prp)
+    Set auswahl = Selection
+    LaufBeginnen "Zeilen korrigieren (Auswahl) in " & ws.Name
+    For Each z In auswahl.Cells
+        If z.HasFormula Then
+            f = Replace(z.Formula, " ", "")
+            If re.Test(f) Then
+                Set m = re.Execute(f)(0)
+                sp1 = UCase$(m.SubMatches(0)): r1 = CLng(m.SubMatches(1))
+                sp2 = UCase$(m.SubMatches(2)): r2 = CLng(m.SubMatches(3))
+                zpsp = TextVon(prp.Cells(r1, 1))
+                If r1 <> r2 Then
+                    t = t & z.Address(False, False) & ": uebersprungen - mehrere Zeilen" & vbCrLf
+                ElseIf r1 = zielZeile Then
+                    t = t & z.Address(False, False) & ": schon richtig (Zeile " & r1 & ")" & vbCrLf
+                Else
+                    hinweis = ""
+                    If r1 <= start Then hinweis = vbCrLf & "ACHTUNG: Zeile " & r1 & " liegt oberhalb des Summenbereichs " & _
+                                                 "(Personenzeile, nicht Summe)."
+                    altFormel = z.Formula
+                    neuFormel = "=SUM('" & prp.Name & "'!" & sp1 & zielZeile & ":" & sp2 & zielZeile & ")"
+                    alt = z.Value
+                    Merken z, True
+                    z.Formula = neuFormel
+                    z.Calculate
+                    nachher = z.Value
+                    z.Select
+                    If MsgBox(z.Address(False, False) & ": Zeile " & r1 & " ist " & zpsp & ", aber C4 = " & psp & _
+                              hinweis & vbCrLf & _
+                              "C4 steht in '" & prp.Name & "' in Zeile " & zielZeile & "." & vbCrLf & vbCrLf & _
+                              "Alt:  " & altFormel & "  =  " & WertText(alt) & vbCrLf & _
+                              "Neu:  " & neuFormel & "  =  " & WertText(nachher) & vbCrLf & vbCrLf & _
+                              "Zeile auf " & zielZeile & " aendern?", vbYesNo + vbQuestion + vbDefaultButton2, _
+                              "Zeile korrigieren") = vbYes Then
+                        nGeaendert = nGeaendert + 1
+                        t = t & z.Address(False, False) & ": Zeile " & r1 & " -> " & zielZeile & "  (" & _
+                            WertText(alt) & " -> " & WertText(nachher) & ")" & vbCrLf
+                    Else
+                        z.Formula = altFormel
+                        t = t & z.Address(False, False) & ": nicht geaendert" & vbCrLf
+                    End If
+                End If
+            End If
+        End If
+    Next z
+    auswahl.Select
+
+    If Len(t) = 0 Then
+        MsgBox "Keine Formel =SUMME('" & prp.Name & "'!...) in der Markierung.", vbInformation, "Zeile korrigieren"
+    Else
+        MsgBox "Geaendert: " & nGeaendert & vbCrLf & vbCrLf & Left$(t, 850) & IIf(Len(t) > 850, "..." & vbCrLf, "") & _
+               vbCrLf & "Rueckgaengig: Rueckgaengig_LetzterLauf" & vbCrLf & _
+               "Danach: PRP_Formeln_Umstellen_Auswahl", vbInformation, "Zeile korrigieren"
+    End If
+End Sub
+
+Private Function PSPZeile(ByVal prp As Worksheet, ByVal psp As String, ByVal start As Long, _
+                          ByVal ende As Long, ByRef anzahl As Long) As Long
+    ' erste Zeile im Summenbereich mit diesem PSP; anzahl = wie oft es vorkommt
+    Dim r As Long
+    anzahl = 0
+    For r = start + 1 To ende
+        If LCase$(TextVon(prp.Cells(r, 1))) = LCase$(psp) Then
+            If anzahl = 0 Then PSPZeile = r
+            anzahl = anzahl + 1
+        End If
+    Next r
+End Function
