@@ -79,6 +79,17 @@
 - **限制**：记录只在 Excel 打开期间有效。关闭 Excel、修改 VBA 代码，或在错误提示里点了 “Beenden”，记录都会清空——这时用自动备份恢复。
 - 如果运行宏之后又手动改了同一些格子，撤销会把它们也恢复成运行宏之前的样子。
 
+## Summenbereich 标题行 + 公式改写
+
+1. `Summenbereich_Einfuegen`：在 Personal-Ressourcenplanung 的黄色汇总区（第一行含 SUMMEWENN 公式的行）上方插入一行
+   “Summenbereich”，格式取自黄色区，分割线移到新行上方。已存在则不重复插入。运行前自动备份（插行不能用撤销宏撤回）。
+2. `PRP_Formeln_Umstellen`：把所有 `=SUMME('Personal-Ressourcenplanung'!AW179:BA179)` 形式的公式改成
+   `=SUMMENPRODUKT(('Personal-Ressourcenplanung'!$A$<标题行>:$A$<末行>=$C$4)*'Personal-Ressourcenplanung'!$AW$<标题行>:$BA$<末行>)`，
+   列范围沿用原公式。只在以下条件都满足时改写：引用的是汇总区里的行、该行 PSP = 本页 C4、改写后结果不变（否则自动改回）。
+   其余情况列在报告里。运行前自动备份；改写可用 `Rueckgaengig_LetzterLauf` 撤销。
+3. `PRP_Formeln_Umstellen_Auswahl`：只处理**选中的格子**（按住 Strg 可多选），检查规则同上；不做备份，结果在弹窗中逐格显示，可用 `Rueckgaengig_LetzterLauf` 撤销。
+   如果原公式引用行的 PSP 和 C4 不一致，会逐格弹窗显示旧值和新值（按 C4 查找），由你决定是否改写（默认“Nein”）。
+
 ## 首次使用前检查字体名
 
 宏里标题行的字体名是猜的（`Frutiger LT 45 Light`）。在创建者改好的表里点一下蓝色标题行，

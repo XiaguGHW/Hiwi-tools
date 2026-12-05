@@ -31,6 +31,9 @@ Private Const HILFE_ZEILEN As Long = 18
 Private Const HILFE_SPALTEN As Long = 2
 ' ---- Rueckgaengig: so viele Laeufe werden gemerkt (nur solange Excel offen ist)
 Private Const MAX_LAEUFE As Long = 30
+' ---- Summenbereich in "Personal-Ressourcenplanung"
+Private Const SUMMEN_TITEL As String = "Summenbereich"
+Private Const SUMMEN_PUFFER As Long = 100   ' so viele Zeilen Reserve unter der letzten Zeile
 
 Private mLaeufe As Collection        ' Stapel: je Lauf Array(Name, Zeit, Collection der Datensaetze)
 Private mAktuell As Collection       ' Datensaetze des laufenden Makros
@@ -1088,3 +1091,356 @@ Private Sub Wiederherstellen(ByVal d As Variant)
     If Not IsNull(d(8)) Then z.Font.Bold = d(8)
     If d(9) Then z.Formula = d(10)
 End Sub
+
+' =====================================================================
+'  SUMMENBEREICH in "Personal-Ressourcenplanung" + Formeln umstellen
+'    Summenbereich_Einfuegen  -> fuegt ueber dem gelben Summenbereich eine Zeile
+'                                "Summenbereich" ein (Format wie gelber Bereich,
+'                                Trennlinie ueber der neuen Zeile)
+'    PRP_Formeln_Umstellen    -> ersetzt in allen Blaettern
+'                                =SUMME('Personal-Ressourcenplanung'!AW179:BA179)
+'                                durch
+'                                =SUMMENPRODUKT(('Personal-Ressourcenplanung'!$A$<Titel>:$A$<Ende>=$C$4)
+'                                               *'Personal-Ressourcenplanung'!$AW$<Titel>:$BA$<Ende>)
+'                                Spalten bleiben wie im alten Formel. Es wird nur ersetzt, wenn
+'                                die alte Zeile eine Summenzeile mit dem PSP aus C4 ist und das
+'                                Ergebnis gleich bleibt.
+' =====================================================================
+
+Sub Summenbereich_Einfuegen()
+    Dim wb As Workbook, prp As Worksheet, r As Long, vorhanden As Long, sicherung As String
+    Dim lastC As Long, ls As Variant, wt As Variant, farbe As Variant
+    Set wb = ZielMappe()
+    If wb Is Nothing Then Exit Sub
+    Set prp = PRPBlatt(wb)
+    If prp Is Nothing Then
+        MsgBox "Blatt '" & PRP_NAME & "' nicht gefunden.", vbExclamation
+        Exit Sub
+    End If
+    If prp.ProtectContents Then
+        MsgBox "Blatt '" & prp.Name & "' ist geschuetzt.", vbExclamation
+        Exit Sub
+    End If
+    vorhanden = SummenTitelZeile(prp)
+    If vorhanden > 0 Then
+        MsgBox "Die Zeile '" & SUMMEN_TITEL & "' gibt es schon (Zeile " & vorhanden & "). Nichts geaendert.", _
+               vbInformation, "Summenbereich"
+        Exit Sub
+    End If
+    r = ErsteSummenZeile(prp)
+    If r = 0 Then
+        MsgBox "In '" & prp.Name & "' wurde keine Zeile mit SUMMEWENN-Formeln gefunden." & vbCrLf & _
+               "Nichts geaendert.", vbExclamation, "Summenbereich"
+        Exit Sub
+    End If
+    If MsgBox("Erste Zeile des gelben Summenbereichs: Zeile " & r & "  (" & TextVon(prp.Cells(r, 1)) & ")" & _
+              vbCrLf & vbCrLf & "Darueber wird die Zeile '" & SUMMEN_TITEL & "' eingefuegt." & vbCrLf & _
+              "Vorher wird eine Sicherungskopie gespeichert. Fortfahren?", _
+              vbYesNo + vbQuestion, "Summenbereich") = vbNo Then Exit Sub
+    sicherung = SicherungAnlegen(wb)
+    If Len(sicherung) = 0 Then Exit Sub
+
+    lastC = prp.UsedRange.Column + prp.UsedRange.Columns.Count - 1
+    prp.Rows(r).Insert Shift:=xlDown, CopyOrigin:=xlFormatFromRightOrBelow
+
+    ' Trennlinie: falls sie oben an der alten ersten Summenzeile lag, auf die neue Zeile verschieben
+    With prp.Cells(r + 1, 1).Borders(xlEdgeTop)
+        ls = .LineStyle
+        wt = .Weight
+        farbe = .Color
+    End With
+    If ls <> xlNone Then
+        With prp.Range(prp.Cells(r, 1), prp.Cells(r, lastC)).Borders(xlEdgeTop)
+            .LineStyle = ls
+            .Weight = wt
+            .Color = farbe
+        End With
+        prp.Range(prp.Cells(r + 1, 1), prp.Cells(r + 1, lastC)).Borders(xlEdgeTop).LineStyle = xlNone
+    End If
+    prp.Cells(r, 1).Value = SUMMEN_TITEL
+    prp.Cells(r, 1).Font.Bold = True
+
+    MsgBox "Zeile '" & SUMMEN_TITEL & "' eingefuegt: Zeile " & r & " in '" & prp.Name & "'." & vbCrLf & _
+           "Sicherungskopie: " & sicherung, vbInformation, "Summenbereich"
+End Sub
+
+Sub PRP_Formeln_Umstellen()
+    Dim wb As Workbook, prp As Worksheet, ws As Worksheet, titel As Long, ende As Long
+    Dim zellen As Range, z As Range, re As Object, m As Object, f As String
+    Dim sp1 As String, sp2 As String, r1 As Long, r2 As Long, psp As String, zpsp As String
+    Dim neu As String, kand As Collection, eintrag As Variant, uebersprungen As String
+    Dim nUeber As Long, sicherung As String, bericht As String, alt As Variant, nachher As Variant
+    Dim nOk As Long, nZurueck As Long, i As Long, grund As String
+
+    Set wb = ZielMappe()
+    If wb Is Nothing Then Exit Sub
+    Set prp = PRPBlatt(wb)
+    If prp Is Nothing Then
+        MsgBox "Blatt '" & PRP_NAME & "' nicht gefunden.", vbExclamation
+        Exit Sub
+    End If
+    titel = SummenTitelZeile(prp)
+    If titel = 0 Then
+        MsgBox "In '" & prp.Name & "' gibt es noch keine Zeile '" & SUMMEN_TITEL & "'." & vbCrLf & _
+               "Bitte zuerst Summenbereich_Einfuegen ausfuehren.", vbExclamation, "Formeln umstellen"
+        Exit Sub
+    End If
+    ende = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row + SUMMEN_PUFFER
+
+    Set re = SummeMuster(prp)
+
+    Set kand = New Collection
+    For Each ws In wb.Worksheets
+        If ws.Name <> prp.Name Then
+            Set zellen = Nothing
+            On Error Resume Next
+            Set zellen = ws.UsedRange.SpecialCells(xlCellTypeFormulas)
+            On Error GoTo 0
+            If Not zellen Is Nothing Then
+                For Each z In zellen.Cells
+                    Select Case UmstellPruefung(z, prp, titel, ende, re, neu, grund)
+                        Case 1
+                            kand.Add Array(ws.Name, z.Address(False, False), z.Formula, neu)
+                        Case 2, 3
+                            uebersprungen = uebersprungen & ws.Name & "!" & z.Address(False, False) & ": " & _
+                                            z.Formula & "  -> " & grund & vbCrLf
+                            nUeber = nUeber + 1
+                    End Select
+                Next z
+            End If
+        End If
+    Next ws
+
+    If kand.Count = 0 Then
+        BerichtAusgeben wb.Name, "Keine Formel zum Umstellen gefunden." & vbCrLf & vbCrLf & _
+                        IIf(nUeber > 0, "Uebersprungen:" & vbCrLf & uebersprungen, "")
+        Exit Sub
+    End If
+    If MsgBox("Gefunden: " & kand.Count & " Formel(n) zum Umstellen" & vbCrLf & _
+              "Uebersprungen: " & nUeber & " (Details im Bericht)" & vbCrLf & vbCrLf & _
+              "Summenbereich: Zeile " & titel & " bis " & ende & " in '" & prp.Name & "'" & vbCrLf & vbCrLf & _
+              "Vorher wird eine Sicherungskopie gespeichert. Fortfahren?", _
+              vbYesNo + vbQuestion, "Formeln umstellen") = vbNo Then Exit Sub
+    sicherung = SicherungAnlegen(wb)
+    If Len(sicherung) = 0 Then Exit Sub
+
+    LaufBeginnen "Formeln umstellen in " & wb.Name
+    For i = 1 To kand.Count
+        eintrag = kand(i)
+        Set z = wb.Worksheets(eintrag(0)).Range(eintrag(1))
+        alt = z.Value
+        Merken z, True
+        z.Formula = eintrag(3)
+        z.Calculate
+        nachher = z.Value
+        If Not IsError(alt) And Not IsError(nachher) And IsNumeric(alt) And IsNumeric(nachher) Then
+            If Abs(CDbl(nachher) - CDbl(alt)) > 0.005 Then
+                z.Formula = eintrag(2)
+                nZurueck = nZurueck + 1
+                bericht = bericht & "  ZURUECKGESETZT " & eintrag(0) & "!" & eintrag(1) & ": alter Wert " & _
+                          Format(alt, "#,##0.00") & ", neuer Wert " & Format(nachher, "#,##0.00") & vbCrLf
+            Else
+                nOk = nOk + 1
+                bericht = bericht & "  OK " & eintrag(0) & "!" & eintrag(1) & ": " & eintrag(2) & "  ->  " & _
+                          z.FormulaLocal & vbCrLf
+            End If
+        Else
+            nOk = nOk + 1
+            bericht = bericht & "  OK (Wert nicht vergleichbar) " & eintrag(0) & "!" & eintrag(1) & ": " & _
+                      eintrag(2) & "  ->  " & z.FormulaLocal & vbCrLf
+        End If
+    Next i
+
+    BerichtAusgeben wb.Name, "Sicherungskopie: " & sicherung & vbCrLf & _
+        "Umgestellt: " & nOk & ", zurueckgesetzt (Ergebnis haette sich geaendert): " & nZurueck & _
+        ", uebersprungen: " & nUeber & vbCrLf & vbCrLf & bericht & vbCrLf & _
+        IIf(nUeber > 0, "Uebersprungen:" & vbCrLf & uebersprungen, "")
+End Sub
+
+Private Function SummenTitelZeile(ByVal prp As Worksheet) As Long
+    Dim r As Long, letzte As Long
+    letzte = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row
+    For r = 6 To letzte
+        If LCase$(TextVon(prp.Cells(r, 1))) = LCase$(SUMMEN_TITEL) Then
+            SummenTitelZeile = r
+            Exit Function
+        End If
+    Next r
+End Function
+
+Private Function ErsteSummenZeile(ByVal prp As Worksheet) As Long
+    ' oberste Zeile (ab Zeile 6), in der eine SUMMEWENN-Formel steht
+    Dim zellen As Range, z As Range, best As Long
+    On Error Resume Next
+    Set zellen = prp.UsedRange.SpecialCells(xlCellTypeFormulas)
+    On Error GoTo 0
+    If zellen Is Nothing Then Exit Function
+    For Each z In zellen.Cells
+        If z.Row > 5 Then
+            If UCase$(z.Formula) Like "=SUMIF(*" Then
+                If best = 0 Or z.Row < best Then best = z.Row
+            End If
+        End If
+    Next z
+    ErsteSummenZeile = best
+End Function
+
+Private Function RegexText(ByVal t As String) As String
+    Dim zeichen As Variant, i As Long
+    zeichen = Array("\", ".", "(", ")", "[", "]", "{", "}", "+", "*", "?", "^", "$", "|")
+    For i = 0 To UBound(zeichen)
+        t = Replace(t, zeichen(i), "\" & zeichen(i))
+    Next i
+    RegexText = t
+End Function
+
+Sub PRP_Formeln_Umstellen_Auswahl()
+    ' Wie PRP_Formeln_Umstellen, aber nur fuer die markierten Zellen (mehrere Bereiche mit Strg).
+    ' Keine Sicherungskopie; rueckgaengig mit Rueckgaengig_LetzterLauf.
+    Dim wb As Workbook, prp As Worksheet, ws As Worksheet, titel As Long, ende As Long
+    Dim re As Object, z As Range, neu As String, grund As String, alt As Variant, nachher As Variant
+    Dim altFormel As String, t As String, nOk As Long, nAnders As Long, nGeprueft As Long
+    Dim auswahl As Range
+    If Not AuswahlOK Then Exit Sub
+    Set wb = ZielMappe()
+    If wb Is Nothing Then Exit Sub
+    Set ws = ActiveSheet
+    Set prp = PRPBlatt(wb)
+    If prp Is Nothing Then
+        MsgBox "Blatt '" & PRP_NAME & "' nicht gefunden.", vbExclamation
+        Exit Sub
+    End If
+    If ws.Name = prp.Name Then
+        MsgBox "Bitte die Zellen auf einer Projektseite markieren, nicht in '" & prp.Name & "'.", vbExclamation
+        Exit Sub
+    End If
+    titel = SummenTitelZeile(prp)
+    If titel = 0 Then
+        MsgBox "In '" & prp.Name & "' gibt es noch keine Zeile '" & SUMMEN_TITEL & "'." & vbCrLf & _
+               "Bitte zuerst Summenbereich_Einfuegen ausfuehren.", vbExclamation
+        Exit Sub
+    End If
+    ende = prp.Cells(prp.Rows.Count, 1).End(xlUp).Row + SUMMEN_PUFFER
+    Set re = SummeMuster(prp)
+
+    LaufBeginnen "Formeln umstellen (Auswahl) in " & ws.Name
+    Set auswahl = Selection
+    For Each z In auswahl.Cells
+        If z.HasFormula Then
+            nGeprueft = nGeprueft + 1
+            Select Case UmstellPruefung(z, prp, titel, ende, re, neu, grund)
+                Case 1
+                    altFormel = z.Formula
+                    alt = z.Value
+                    Merken z, True
+                    z.Formula = neu
+                    z.Calculate
+                    nachher = z.Value
+                    If WertGeaendert(alt, nachher) Then
+                        z.Formula = altFormel
+                        nAnders = nAnders + 1
+                        t = t & z.Address(False, False) & ": NICHT geaendert, Ergebnis waere anders (" & _
+                            Format(alt, "#,##0.00") & " -> " & Format(nachher, "#,##0.00") & ")" & vbCrLf
+                    Else
+                        nOk = nOk + 1
+                        t = t & z.Address(False, False) & ": OK" & vbCrLf
+                    End If
+                Case 2
+                    t = t & z.Address(False, False) & ": uebersprungen - " & grund & vbCrLf
+                Case 3
+                    altFormel = z.Formula
+                    alt = z.Value
+                    Merken z, True
+                    z.Formula = neu
+                    z.Calculate
+                    nachher = z.Value
+                    z.Select
+                    If MsgBox(z.Address(False, False) & ": " & grund & vbCrLf & vbCrLf & _
+                              "Alte Formel:  " & altFormel & vbCrLf & _
+                              "Alter Wert:   " & WertText(alt) & vbCrLf & _
+                              "Neuer Wert (PSP aus C4):   " & WertText(nachher) & vbCrLf & vbCrLf & _
+                              "Trotzdem auf C4 umstellen?", vbYesNo + vbQuestion + vbDefaultButton2, _
+                              "PSP passt nicht") = vbYes Then
+                        nOk = nOk + 1
+                        t = t & z.Address(False, False) & ": OK (auf C4 umgestellt, " & WertText(alt) & " -> " & _
+                            WertText(nachher) & ")" & vbCrLf
+                    Else
+                        z.Formula = altFormel
+                        t = t & z.Address(False, False) & ": nicht geaendert (" & grund & ")" & vbCrLf
+                    End If
+            End Select
+        End If
+    Next z
+
+    auswahl.Select
+    If nGeprueft = 0 Then
+        MsgBox "In der Markierung ist keine Formel.", vbInformation, "Formeln umstellen"
+    ElseIf Len(t) = 0 Then
+        MsgBox "Keine passende Formel =SUMME('" & prp.Name & "'!...) in der Markierung.", vbInformation, "Formeln umstellen"
+    Else
+        MsgBox "Umgestellt: " & nOk & IIf(nAnders > 0, ", nicht geaendert (Ergebnis anders): " & nAnders, "") & _
+               vbCrLf & vbCrLf & Left$(t, 850) & IIf(Len(t) > 850, "..." & vbCrLf, "") & vbCrLf & _
+               "Rueckgaengig: Rueckgaengig_LetzterLauf", vbInformation, "Formeln umstellen"
+    End If
+End Sub
+
+Private Function SummeMuster(ByVal prp As Worksheet) As Object
+    Dim re As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.IgnoreCase = True
+    re.Pattern = "^=SUM\('?" & RegexText(Replace(prp.Name, " ", "")) & _
+                 "'?!\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$"
+    Set SummeMuster = re
+End Function
+
+Private Function UmstellPruefung(ByVal z As Range, ByVal prp As Worksheet, ByVal titel As Long, _
+                                 ByVal ende As Long, ByVal re As Object, _
+                                 ByRef neu As String, ByRef grund As String) As Long
+    ' 0 = keine passende SUMME-Formel, 1 = umstellbar (neu gesetzt), 2 = passt, aber uebersprungen (grund gesetzt)
+    ' 3 = PSP der Zeile <> C4: neu UND grund gesetzt (nur nach Rueckfrage umstellen)
+    Dim f As String, m As Object, sp1 As String, sp2 As String, r1 As Long, r2 As Long
+    Dim psp As String, zpsp As String
+    neu = "": grund = ""
+    f = Replace(z.Formula, " ", "")
+    If Not re.Test(f) Then Exit Function
+    Set m = re.Execute(f)(0)
+    sp1 = UCase$(m.SubMatches(0)): r1 = CLng(m.SubMatches(1))
+    sp2 = UCase$(m.SubMatches(2)): r2 = CLng(m.SubMatches(3))
+    psp = TextVon(z.Worksheet.Range("C4"))
+    zpsp = TextVon(prp.Cells(r1, 1))
+    UmstellPruefung = 2
+    If z.Worksheet.ProtectContents Then
+        grund = "Blatt geschuetzt"
+    ElseIf r1 <> r2 Then
+        grund = "mehrere Zeilen"
+    ElseIf r1 <= titel Then
+        grund = "Zeile " & r1 & " liegt nicht im Summenbereich (" & zpsp & ")"
+    ElseIf Len(psp) = 0 Then
+        grund = "C4 ist leer"
+    Else
+        neu = "=SUMPRODUCT(('" & prp.Name & "'!$A$" & titel & ":$A$" & ende & "=$C$4)*'" & _
+              prp.Name & "'!$" & sp1 & "$" & titel & ":$" & sp2 & "$" & ende & ")"
+        If LCase$(zpsp) <> LCase$(psp) Then
+            grund = "Zeile " & r1 & " ist " & zpsp & ", aber C4 = " & psp
+            UmstellPruefung = 3
+        Else
+            UmstellPruefung = 1
+        End If
+    End If
+End Function
+
+Private Function WertGeaendert(ByVal alt As Variant, ByVal nachher As Variant) As Boolean
+    If IsError(alt) Or IsError(nachher) Then Exit Function
+    If Not (IsNumeric(alt) And IsNumeric(nachher)) Then Exit Function
+    WertGeaendert = (Abs(CDbl(nachher) - CDbl(alt)) > 0.005)
+End Function
+
+Private Function WertText(ByVal v As Variant) As String
+    If IsError(v) Then
+        WertText = "(Fehler)"
+    ElseIf IsNumeric(v) And Not IsEmpty(v) Then
+        WertText = Format(v, "#,##0.00")
+    Else
+        WertText = CStr(v)
+    End If
+End Function
