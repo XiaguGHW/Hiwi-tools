@@ -1471,7 +1471,7 @@ Private Function PSPZeileText(ByVal prp As Worksheet, ByVal psp As String, ByVal
     Dim r As Long, gefunden As String, n As Long
     For r = titel + 1 To ende
         If LCase$(TextVon(prp.Cells(r, 1))) = LCase$(psp) Then
-            gefunden = gefunden & IIf(n > 0, ", ", "") & r
+            gefunden = gefunden & IIf(n > 0, ", ", "") & r & IIf(prp.Rows(r).Hidden, " (ausgeblendet)", "")
             n = n + 1
         End If
     Next r
@@ -1532,7 +1532,9 @@ Sub PRP_Zeile_Korrigieren_Auswahl()
         Exit Sub
     End If
     If anzahl > 1 Then
-        MsgBox "C4 (" & psp & ") steht mehrfach im Summenbereich von '" & prp.Name & "'." & vbCrLf & _
+        MsgBox PSPZeileText(prp, psp, start, ende) & vbCrLf & vbCrLf & _
+               "Gesucht ab Zeile " & start + 1 & " bis " & ende & _
+               IIf(SummenTitelZeile(prp) = 0, " (keine Zeile '" & SUMMEN_TITEL & "' vorhanden!)", "") & "." & vbCrLf & _
                "Bitte zuerst den Summenbereich pruefen. Nichts geaendert.", vbExclamation
         Exit Sub
     End If
